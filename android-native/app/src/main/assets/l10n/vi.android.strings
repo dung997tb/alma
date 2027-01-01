@@ -517,3 +517,8 @@
 "This phone has no text-to-speech voice for this language to read it instead." = "Điện thoại này không có giọng chuyển văn bản thành tiếng cho ngôn ngữ này để đọc thay.";
 "Testing…" = "Đang kiểm tra…";
 "Start one below." = "Bắt đầu một mục ở bên dưới.";
+"Open in New Window" = "Mở trong cửa sổ mới";
+"Picture in Picture" = "Hình trong hình";
+"Picture in Picture could not start" = "Không khởi động được Hình trong hình";
+"Showing in Picture in Picture" = "Đang hiện trong Hình trong hình";
+"Showing in its own window" = "Đang hiện trong cửa sổ riêng";

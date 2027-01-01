@@ -75,15 +75,16 @@ type herdrEffortSpec struct {
 // herdrAgentEfforts mirrors herdr/agent_models.go agentLaunches so `alma lead spawn --agent <coding> --effort <e>`
 // forwards each agent's native effort flag instead of silently dropping it (Discord: youngw).
 var herdrAgentEfforts = map[string]herdrEffortSpec{
-	"claude": {[]string{"low", "medium", "high", "xhigh", "max"}, func(e string) []string { return []string{"--effort", e} }},
-	"codex":  {[]string{"low", "medium", "high", "xhigh"}, func(e string) []string { return []string{"-c", "model_reasoning_effort=" + e} }},
-	"pi":     {[]string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}, func(e string) []string { return []string{"--thinking", e} }},
-	"omp":    {[]string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}, func(e string) []string { return []string{"--thinking", e} }},
-	"agy":    {[]string{"low", "medium", "high", "xhigh", "max"}, func(e string) []string { return []string{"--effort", e} }},
-	"grok":   {[]string{"low", "medium", "high", "xhigh"}, func(e string) []string { return []string{"--reasoning-effort", e} }},
+	"claude":    {[]string{"low", "medium", "high", "xhigh", "max"}, func(e string) []string { return []string{"--effort", e} }},
+	"codex":     {[]string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent"}, func(e string) []string { return []string{"-c", "model_reasoning_effort=" + e} }},
+	"pi":        {[]string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}, func(e string) []string { return []string{"--thinking", e} }},
+	"omp":       {[]string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}, func(e string) []string { return []string{"--thinking", e} }},
+	"agy":       {[]string{"low", "medium", "high", "xhigh", "max"}, func(e string) []string { return []string{"--effort", e} }},
+	"grok":      {[]string{"low", "medium", "high", "xhigh"}, func(e string) []string { return []string{"--reasoning-effort", e} }},
+	"codebuddy": {[]string{"minimal", "low", "medium", "high", "xhigh", "max"}, func(e string) []string { return []string{"--effort", e} }},
 }
 
-const herdrEffortSupportedList = "alma, claude, codex, pi, omp, agy, grok"
+const herdrEffortSupportedList = "alma, claude, codex, pi, omp, agy, grok, codebuddy"
 
 func resolveLeadEffort(agent, effort string) ([]string, error) {
 	if effort == "" {
@@ -103,6 +104,34 @@ func resolveLeadEffort(agent, effort string) ([]string, error) {
 		return nil, errf(400, "effort for %s is %s", agent, strings.Join(spec.efforts, ", "))
 	}
 	return spec.args(effort), nil
+}
+
+// modelEffortsHost is a Host that knows the levels one model of an agent
+// takes; model "" is the one the agent starts on in cwd, and nil is not known.
+type modelEffortsHost interface {
+	ModelEfforts(agent, cwd, model string) []string
+}
+
+// checkModelEffort refuses a level Codex takes on some models only (Persistent
+// is GPT-6.3 Astra's) when its catalog says this model has no such level:
+// Codex itself starts on any level and leaves refusing it to the API.
+// Another computer's catalog isn't read here.
+func (s *Service) checkModelEffort(agent, effort, cwd, model string, computer *Computer) error {
+	if agent != "codex" || effort == "" || computer != nil {
+		return nil
+	}
+	h, ok := s.host().(modelEffortsHost)
+	if !ok {
+		return nil
+	}
+	levels := h.ModelEfforts(agent, cwd, model)
+	if len(levels) == 0 || containsStr(levels, effort) {
+		return nil
+	}
+	if model == "" {
+		model = "on its current model"
+	}
+	return errf(400, "effort for %s %s is %s", agent, model, strings.Join(levels, ", "))
 }
 
 func containsStr(list []string, target string) bool {
@@ -1745,7 +1774,7 @@ func (s *Service) Spawn(ctx context.Context, b *jsonx.Object) (*jsonx.Object, er
 	var agent string
 	if b.Has("agent") {
 		if !IsAgent(b.Val("agent")) {
-			return nil, errf(400, "agent is alma, claude, codex, pi, omp, amp, opencode, devin, hermes, agy or grok")
+			return nil, errf(400, "agent is alma, claude, codex, pi, omp, amp, opencode, devin, hermes, agy, grok, codebuddy or dim")
 		}
 		agent = b.Val("agent").(string)
 	} else if isolated && cwd == "" && workspace == "" && computer == nil {
@@ -1771,6 +1800,9 @@ func (s *Service) Spawn(ctx context.Context, b *jsonx.Object) (*jsonx.Object, er
 	}
 	herdrEffortArgs, err := resolveLeadEffort(agent, effort)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkModelEffort(agent, effort, cwd, model, computer); err != nil {
 		return nil, err
 	}
 	if agent == "alma" {
@@ -1901,7 +1933,7 @@ func (s *Service) Spawn(ctx context.Context, b *jsonx.Object) (*jsonx.Object, er
 	return s.view(ctx, child), nil
 }
 
-var paneInMsg = lazyre.New(`--pane ([^` + jsWS + `]+)`)
+var paneInMsg = lazyre.New(`--pane ([^` + jsWS + `\x60]+)`)
 
 func (s *Service) home() string {
 	if s.o.Home != "" {
